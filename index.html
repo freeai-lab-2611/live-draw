@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Live drawing</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:#0b0b0d;color:#e9e9ee;display:flex;flex-direction:column;
+       font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif}
+  #stage{flex:1 1 auto;min-height:0;display:flex;align-items:center;justify-content:center}
+  #frame{display:block;width:100%;height:100%;object-fit:contain;background:#fff;
+         opacity:0;transition:opacity .3s ease}
+  #frame.on{opacity:1}
+  #bar{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:14px 22px;
+       border-top:1px solid #1d1d22;background:#0b0b0d}
+  #dot{width:9px;height:9px;border-radius:50%;background:#22c55e;box-shadow:0 0 10px #22c55e;
+       animation:pulse 1.8s ease-in-out infinite;flex:0 0 auto}
+  @keyframes pulse{50%{opacity:.3}}
+  #cap{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #step{margin-left:auto;font-size:13px;color:#8b8b96;font-variant-numeric:tabular-nums;flex:0 0 auto}
+</style>
+</head>
+<body>
+  <div id="stage"><img id="frame" alt="Live drawing"></div>
+  <div id="bar"><span id="dot"></span><span id="cap">Starting the drawing&hellip;</span><span id="step"></span></div>
+<script>
+(function(){
+  var REPO='freeai-lab-2611/live-draw', BRANCH='main';
+  var BASES=[
+    'https://raw.githubusercontent.com/'+REPO+'/'+BRANCH+'/',   // instant, no build step
+    './'                                                         // same-site fallback
+  ];
+  var bi=0, n=0, busy=false, objURL=null;
+  var img=document.getElementById('frame'),
+      cap=document.getElementById('cap'),
+      step=document.getElementById('step');
+
+  function pad(i){ return ('0000'+i).slice(-4); }
+
+  // pull caption text out of PNG tEXt / iTXt chunks
+  function meta(buf){
+    var out={}, dv=new DataView(buf), p=8, len=dv.byteLength;
+    while(p+8<=len){
+      var clen=dv.getUint32(p), type='';
+      for(var i=0;i<4;i++) type+=String.fromCharCode(dv.getUint8(p+4+i));
+      var start=p+8, end=start+clen;
+      if(end>len) break;
+      if(type==='tEXt'||type==='iTXt'){
+        var b=new Uint8Array(buf,start,clen), z=b.indexOf(0);
+        if(z>0){
+          var key=String.fromCharCode.apply(null,b.subarray(0,z));
+          try{
+            if(type==='tEXt'){
+              out[key]=new TextDecoder('latin1').decode(b.subarray(z+1));
+            }else{
+              var q=z+1, comp=b[q], lang=b.indexOf(0,q+2), trans=b.indexOf(0,lang+1);
+              if(comp===0) out[key]=new TextDecoder('utf-8').decode(b.subarray(trans+1));
+            }
+          }catch(e){}
+        }
+      }
+      if(type==='IEND') break;
+      p=end+4;
+    }
+    return out;
+  }
+
+  function base(){ return BASES[bi]; }
+
+  function next(){
+    var url=base()+'f'+pad(n+1)+'.png';
+    fetch(url,{method:'HEAD',cache:'no-store'})
+      .then(function(r){ if(!r.ok) throw new Error('none'); return true; })
+      .then(function(){ return fetch(url+'?t='+Date.now(),{cache:'no-store'}); })
+      .then(function(r){ if(!r.ok) throw new Error('none'); return r.arrayBuffer(); })
+      .then(function(buf){
+        var m=meta(buf);
+        var blob=new Blob([buf],{type:'image/png'});
+        var u=URL.createObjectURL(blob), probe=new Image();
+        probe.onload=function(){
+          if(objURL) URL.revokeObjectURL(objURL);
+          objURL=u;
+          img.src=u; img.classList.add('on');
+          if(m.Caption) cap.textContent=m.Caption;
+          n=n+1;
+          step.textContent='step '+n;
+          busy=false;
+          setTimeout(next,80);   // catch up fast if several frames are waiting
+        };
+        probe.onerror=function(){ URL.revokeObjectURL(u); busy=false; setTimeout(next,3000); };
+        probe.src=u;
+      })
+      .catch(function(){
+        busy=false;
+        if(bi===0 && !n){
+          // first attempt on raw failed outright (offline/CORS) -> try same-site
+          bi=1; setTimeout(next,300);
+        } else {
+          setTimeout(next,3000);
+        }
+      });
+  }
+
+  next();
+})();
+</script>
+</body>
+</html>
